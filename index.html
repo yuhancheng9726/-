@@ -1,1 +1,368 @@
-<!DOCTYPE html>\n<html lang="en">\n<head>\n    <meta charset="UTF-8">\n    <meta name="viewport" content="width=device-width, initial-scale=1.0">\n    <title>HTML Game</title>\n</head>\n<body>\n    <h1>Welcome to the HTML Game!</h1>\n    <button id="start-game">Start Game</button>\n    <script>\n        document.getElementById('start-game').addEventListener('click', function() {\n            alert('Game Started!');\n        });\n    </script>\n</body>\n</html>
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>牛子：星际冲击终极版</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <style>
+        @import url('https://fonts.googleapis.com/css2?family=ZCOOL+KuaiLe&display=swap');
+        
+        body {
+            margin: 0;
+            overflow: hidden;
+            background: #000;
+            font-family: 'ZCOOL KuaiLe', cursive;
+            touch-action: none;
+            user-select: none;
+        }
+        canvas { position: absolute; top: 0; left: 0; }
+        
+        #ui-layer {
+            position: absolute;
+            top: 0; left: 0; width: 100%; height: 100%;
+            pointer-events: none;
+            z-index: 50;
+        }
+
+        .score-box {
+            position: absolute;
+            top: 30px;
+            left: 30px;
+            background: rgba(255, 255, 255, 0.1);
+            color: #fff;
+            padding: 10px 30px;
+            border-radius: 50px;
+            border: 2px solid #fff;
+            box-shadow: 0 0 20px rgba(255,255,255,0.4);
+        }
+
+        #start-screen {
+            background: radial-gradient(circle, #222 0%, #000 100%);
+            z-index: 100;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            flex-direction: column;
+            color: white;
+            text-align: center;
+        }
+
+        .btn-start {
+            background: #fff;
+            color: #000;
+            padding: 20px 60px;
+            border-radius: 100px;
+            font-size: 40px;
+            font-weight: 900;
+            cursor: pointer;
+            pointer-events: auto;
+            transition: all 0.3s cubic-bezier(0.175, 0.885, 0.32, 1.275);
+            box-shadow: 0 0 40px rgba(255,255,255,0.6);
+        }
+
+        .btn-start:hover {
+            transform: scale(1.15) rotate(-2deg);
+            box-shadow: 0 0 60px rgba(255,255,255,0.9);
+        }
+
+        .shuang-text {
+            position: absolute;
+            color: white;
+            font-weight: 900;
+            font-size: 48px;
+            text-shadow: 0 0 20px #fff, 0 0 40px #fff;
+            pointer-events: none;
+            z-index: 60;
+            animation: shuang-pop 1s ease-out forwards;
+        }
+
+        @keyframes shuang-pop {
+            0% { transform: scale(0.5) translateY(0); opacity: 1; }
+            50% { transform: scale(1.5) translateY(-50px); opacity: 1; }
+            100% { transform: scale(1.2) translateY(-100px); opacity: 0; }
+        }
+    </style>
+</head>
+<body>
+
+    <canvas id="gameCanvas"></canvas>
+
+    <div id="ui-layer">
+        <div class="score-box text-3xl italic">
+            牛子能量: <span id="score-val" class="text-white">0</span>
+        </div>
+    </div>
+
+    <div id="start-screen" class="fixed inset-0 flex">
+        <div class="max-w-xl">
+            <h1 class="text-9xl mb-4 font-black text-white italic tracking-tighter shadow-white">牛子</h1>
+            <h2 class="text-4xl mb-12 text-gray-300">星际冲击 · 终极爆发</h2>
+            <div id="start-btn" class="btn-start">发射开始</div>
+        </div>
+    </div>
+
+    <script>
+        const canvas = document.getElementById('gameCanvas');
+        const ctx = canvas.getContext('2d');
+        const scoreVal = document.getElementById('score-val');
+        
+        let width, height;
+        let gameActive = false;
+        let score = 0;
+        
+        let base = { x: 0, y: 0 };
+        let head = { x: 0, y: 0, vx: 0, vy: 0 };
+        let target = { x: 0, y: 0 };
+        
+        const stiffness = 0.18; 
+        const damping = 0.82;   
+        
+        let planes = [];
+        let particles = [];
+        let stars = [];
+
+        const shuangPhrases = ["爽！", "通透！", "炸裂！", "牛！", "呼~", "爆发！", "绝了！"];
+
+        let isCharging = false;
+        let chargeProgress = 0; 
+        let chargeVector = { x: 0, y: 0 }; // 记录喷射的方向矢量
+
+        function init() {
+            resize();
+            for(let i=0; i<150; i++) {
+                stars.push({
+                    x: Math.random() * width,
+                    y: Math.random() * height,
+                    size: Math.random() * 1.5,
+                    speed: 0.1 + Math.random() * 2
+                });
+            }
+        }
+
+        function resize() {
+            width = canvas.width = window.innerWidth;
+            height = canvas.height = window.innerHeight;
+            base.x = width / 2;
+            base.y = height + 40; 
+        }
+
+        window.addEventListener('resize', resize);
+        
+        function handleInput(e) {
+            if(!gameActive) return;
+            const x = e.touches ? e.touches[0].clientX : e.clientX;
+            const y = e.touches ? e.touches[0].clientY : e.clientY;
+            target.x = x;
+            target.y = y;
+        }
+        window.addEventListener('mousemove', handleInput);
+        window.addEventListener('touchstart', handleInput);
+        window.addEventListener('touchmove', (e) => { e.preventDefault(); handleInput(e); }, {passive: false});
+
+        function spawnPlane() {
+            const entry = Math.floor(Math.random() * 4);
+            let x, y, vx, vy;
+            const speed = 4 + Math.random() * 6;
+            
+            if(entry === 0) { x = -60; y = Math.random()*height; vx = speed; vy = (Math.random()-0.5)*3; }
+            else if(entry === 1) { x = width+60; y = Math.random()*height; vx = -speed; vy = (Math.random()-0.5)*3; }
+            else if(entry === 2) { x = Math.random()*width; y = -60; vx = (Math.random()-0.5)*3; vy = speed; }
+            else { x = Math.random()*width; y = height+60; vx = (Math.random()-0.5)*3; vy = -speed; }
+
+            planes.push({ x, y, vx, vy, emoji: '✈️' });
+        }
+
+        function showShuang(x, y) {
+            const el = document.createElement('div');
+            el.className = 'shuang-text';
+            el.innerText = shuangPhrases[Math.floor(Math.random() * shuangPhrases.length)];
+            el.style.left = x + 'px';
+            el.style.top = (y - 50) + 'px';
+            document.body.appendChild(el);
+            setTimeout(() => el.remove(), 1000);
+        }
+
+        function createBlast(x, y, dirX, dirY) {
+            const count = 100;
+            // 使用传入的方向（柱子的切线方向）
+            const baseAngle = Math.atan2(dirY, dirX);
+            
+            for(let i=0; i<count; i++) {
+                const spread = 0.4; // 极其集中的束流
+                const angle = baseAngle + (Math.random() - 0.5) * spread;
+                const speed = 20 + Math.random() * 40;
+                
+                particles.push({
+                    x, y,
+                    vx: Math.cos(angle) * speed,
+                    vy: Math.sin(angle) * speed,
+                    alpha: 1,
+                    size: 12 + Math.random() * 20,
+                    decay: 0.008 + Math.random() * 0.015,
+                    stretch: 4 + Math.random() * 6
+                });
+            }
+            showShuang(x, y);
+        }
+
+        function update() {
+            ctx.fillStyle = '#000';
+            ctx.fillRect(0, 0, width, height);
+            
+            ctx.fillStyle = 'rgba(255, 255, 255, 0.6)';
+            stars.forEach(s => {
+                s.y += s.speed;
+                if(s.y > height) s.y = 0;
+                ctx.beginPath();
+                ctx.arc(s.x, s.y, s.size, 0, Math.PI * 2);
+                ctx.fill();
+            });
+
+            if (gameActive) {
+                const speedLimit = isCharging ? 0.1 : 1.0;
+                let ax = (target.x - head.x) * stiffness * speedLimit;
+                let ay = (target.y - head.y) * stiffness * speedLimit;
+                head.vx += ax; head.vy += ay;
+                head.vx *= damping; head.vy *= damping;
+                head.x += head.vx; head.y += head.vy;
+
+                let swellPos = 0; 
+                let swellSize = 0;
+                if(isCharging) {
+                    chargeProgress += 0.04; 
+                    swellPos = chargeProgress;
+                    swellSize = Math.sin(chargeProgress * Math.PI) * 80;
+                    
+                    if(chargeProgress >= 1) {
+                        isCharging = false;
+                        chargeProgress = 0;
+                        // 爆发：方向由最后一段脖子的方向决定
+                        createBlast(head.x, head.y, chargeVector.x, chargeVector.y);
+                    }
+                }
+
+                // 绘制脖子
+                ctx.save();
+                ctx.shadowBlur = 30;
+                ctx.shadowColor = "rgba(255,255,255,0.7)";
+                ctx.strokeStyle = '#fff';
+                ctx.lineCap = 'round';
+
+                const pointsCount = 40;
+                let cpX = base.x + (head.x - base.x) * 0.4;
+                let cpY = base.y + (head.y - base.y) * 0.4;
+
+                for(let i=0; i<pointsCount; i++) {
+                    const tStart = i / pointsCount;
+                    const tEnd = (i + 1) / pointsCount;
+                    
+                    const getBez = (t) => {
+                        const invT = 1 - t;
+                        return {
+                            x: invT * invT * base.x + 2 * invT * t * cpX + t * t * head.x,
+                            y: invT * invT * base.y + 2 * invT * t * cpY + t * t * head.y
+                        };
+                    };
+
+                    const p1 = getBez(tStart);
+                    const p2 = getBez(tEnd);
+
+                    // 在最后一段计算柱子的切线矢量
+                    if(i === pointsCount - 1) {
+                        chargeVector = { x: p2.x - p1.x, y: p2.y - p1.y };
+                    }
+
+                    let currentWidth = 45;
+                    if(isCharging) {
+                        const distToSwell = Math.abs(tStart - swellPos);
+                        if(distToSwell < 0.25) {
+                            currentWidth += (1 - distToSwell/0.25) * swellSize;
+                        }
+                    }
+
+                    ctx.beginPath();
+                    ctx.moveTo(p1.x, p1.y);
+                    ctx.lineTo(p2.x, p2.y);
+                    ctx.lineWidth = currentWidth;
+                    ctx.stroke();
+                }
+                ctx.restore();
+
+                // 绘制头
+                ctx.save();
+                ctx.translate(head.x, head.y);
+                const angle = Math.atan2(head.vy, head.vx);
+                ctx.rotate(angle + Math.PI/2);
+                
+                if(isCharging) {
+                    ctx.translate((Math.random()-0.5)*20, (Math.random()-0.5)*20);
+                    const headPulse = 1 + Math.sin(chargeProgress * Math.PI * 12) * 0.15;
+                    ctx.scale(headPulse, headPulse);
+                }
+
+                ctx.font = '100px serif';
+                ctx.textAlign = 'center';
+                ctx.textBaseline = 'middle';
+                ctx.fillText('🐮', 0, 0);
+                ctx.restore();
+
+                // 飞机
+                planes.forEach((p) => {
+                    p.x += p.vx; p.y += p.vy;
+                    ctx.font = '60px serif';
+                    ctx.fillText(p.emoji, p.x, p.y);
+
+                    const dist = Math.hypot(p.x - head.x, p.y - head.y);
+                    if (dist < 85 && !isCharging) {
+                        isCharging = true;
+                        chargeProgress = 0;
+                        p.x = -5000; 
+                        score += 1000;
+                        scoreVal.innerText = score;
+                    }
+                });
+                planes = planes.filter(p => p.x > -200 && p.x < width+200 && p.y > -200 && p.y < height+200);
+
+                // 粒子
+                ctx.globalCompositeOperation = 'screen';
+                particles.forEach(p => {
+                    p.x += p.vx; p.y += p.vy;
+                    p.vx *= 0.93; p.vy *= 0.93;
+                    p.alpha -= p.decay;
+                    
+                    ctx.save();
+                    ctx.translate(p.x, p.y);
+                    ctx.rotate(Math.atan2(p.vy, p.vx));
+                    
+                    const grad = ctx.createRadialGradient(0, 0, 0, 0, 0, p.size * p.stretch);
+                    grad.addColorStop(0, `rgba(255, 255, 255, ${p.alpha})`);
+                    grad.addColorStop(1, `rgba(255, 255, 255, 0)`);
+                    
+                    ctx.fillStyle = grad;
+                    ctx.beginPath();
+                    ctx.ellipse(0, 0, p.size * p.stretch, p.size, 0, 0, Math.PI * 2);
+                    ctx.fill();
+                    ctx.restore();
+                });
+                ctx.globalCompositeOperation = 'source-over';
+                particles = particles.filter(p => p.alpha > 0);
+            }
+
+            requestAnimationFrame(update);
+        }
+
+        document.getElementById('start-btn').onclick = (e) => {
+            e.stopPropagation();
+            document.getElementById('start-screen').style.display = 'none';
+            gameActive = true;
+            head = { x: width/2, y: height/2, vx: 0, vy: 0 };
+            target = { x: width/2, y: height/2 };
+            setInterval(() => { if(gameActive) spawnPlane(); }, 1200);
+        };
+
+        init();
+        update();
+    </script>
+</body>
+</html>
